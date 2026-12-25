@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>日本語・ポルトガル語 同時通訳</title>
+<title>多言語 同時通訳</title>
 <meta name="apple-mobile-web-app-title" content="通訳">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
@@ -33,7 +33,7 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
 </head>
 <body>
 <main>
-  <h1>日本語・ポルトガル語 同時通訳</h1>
+  <h1>日本語と30か国語の同時通訳</h1>
   <label>Gemini APIキー
     <input type="password" id="key" autocomplete="off" placeholder="ここに貼り付ける">
   </label>
@@ -42,24 +42,66 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
   <label id="waitrow" hidden>話し終わってから通訳の声を出すまで
     <select id="wait"><option value="1500">1.5秒</option><option value="3000" selected>3秒</option></select>
   </label>
+  <label>相手の言語
+    <select id="lang">
+      <option value="en">英語</option>
+      <option value="zh-Hans">中国語（簡体字）</option>
+      <option value="zh-Hant">中国語（繁体字）</option>
+      <option value="ko">韓国語</option>
+      <option value="vi">ベトナム語</option>
+      <option value="th">タイ語</option>
+      <option value="id">インドネシア語</option>
+      <option value="ms">マレー語</option>
+      <option value="fil">フィリピノ語（タガログ語）</option>
+      <option value="my">ミャンマー語</option>
+      <option value="km">クメール語</option>
+      <option value="ne">ネパール語</option>
+      <option value="mn">モンゴル語</option>
+      <option value="hi">ヒンディー語</option>
+      <option value="bn">ベンガル語</option>
+      <option value="ur">ウルドゥー語</option>
+      <option value="fa">ペルシャ語</option>
+      <option value="ar">アラビア語</option>
+      <option value="tr">トルコ語</option>
+      <option value="pt-BR" selected>ポルトガル語（ブラジル）</option>
+      <option value="pt-PT">ポルトガル語（ポルトガル）</option>
+      <option value="es">スペイン語</option>
+      <option value="fr">フランス語</option>
+      <option value="de">ドイツ語</option>
+      <option value="it">イタリア語</option>
+      <option value="nl">オランダ語</option>
+      <option value="sv">スウェーデン語</option>
+      <option value="pl">ポーランド語</option>
+      <option value="cs">チェコ語</option>
+      <option value="el">ギリシャ語</option>
+      <option value="uk">ウクライナ語</option>
+      <option value="ru">ロシア語</option>
+    </select>
+  </label>
   <label>通訳の向き
     <select id="mode">
       <option value="both">両方向（話した言語に合わせる）</option>
-      <option value="pt">日本語 → ポルトガル語だけ</option>
-      <option value="ja">ポルトガル語 → 日本語だけ</option>
+      <option value="pt">日本語 → 相手の言語だけ</option>
+      <option value="ja">相手の言語 → 日本語だけ</option>
     </select>
   </label>
   <label id="muterow"><input type="checkbox" id="mute"> 通訳の声が流れる間はマイクを止める（スピーカーを使うとき）</label>
   <label id="meetingrow"><input type="checkbox" id="meeting"> オンライン会議の相手の声も通訳する</label>
-  <label id="sinkrow" hidden>ポルトガル語の声の出力先
+  <label id="sinkrow" hidden>相手の言語の声の出力先
     <select id="sink"><option value="">いつものスピーカー／ヘッドホン</option></select>
+  </label>
+  <label>相手の言語の声（日本語 → 相手の言語）
+    <select id="voice-pt"><option value="female" selected>女性</option><option value="male">男性</option></select>
+  </label>
+  <label>日本語の声（相手の言語 → 日本語）
+    <select id="voice-ja"><option value="male" selected>男性</option><option value="female">女性</option></select>
   </label>
   <button type="button" id="start">通訳を始める</button>
   <p id="status" role="status">ヘッドホンをつけて、「通訳を始める」を押してください。</p>
   <div id="diag">
     <label class="note">マイクの音量 <meter id="level" min="0" max="1" value="0" style="width:100%"></meter></label>
     <label class="note">会議の音量 <meter id="level2" min="0" max="1" value="0" style="width:100%"></meter></label>
-    <p class="note" id="counts">版6 ／ まだ始めていません</p>
+    <p class="note" id="counts">版9 ／ まだ始めていません</p>
     <p class="note">聞こえた言葉: <span id="heard">（なし）</span></p>
   </div>
   <p class="note">マイクの音声はGoogleに送られ、利用量に応じて料金がかかることがあります。両方向では2本分の通信になります。</p>
@@ -72,7 +114,12 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
   var TARGETS = { ja:{code:"ja"}, pt:{code:"pt-BR"} };
   var run = null; // everything belonging to the current session
   var KEY = "interpreter-api-key";
-  var VOICES = { ja:"Charon", pt:"Kore" }; // male for Japanese, female for Portuguese
+  var VOICES = { male:"Charon", female:"Kore" };
+  ["pt","ja"].forEach(function(lang){
+    var box = $("voice-" + lang), store = "interpreter-voice-" + lang;
+    try { var saved = localStorage.getItem(store); if (VOICES[saved]) box.value = saved; } catch (e) {}
+    box.onchange = function(){ try { localStorage.setItem(store, box.value); } catch (e) {} };
+  });
 
   try { $("key").value = localStorage.getItem(KEY) || ""; $("remember").checked = !!$("key").value; } catch (e) {}
 
@@ -89,7 +136,7 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
   function report(current){
     var c = current.counts;
     var opened = current.sessions.filter(function(s){ return s.ready; }).length;
-    $("counts").textContent = "版6 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
+    $("counts").textContent = "版9 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
   }
 
   function status(text, isError){ $("status").textContent = text; $("status").className = isError ? "error" : ""; }
@@ -114,6 +161,14 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
     $("sink").value = chosen;
     if ($("sink").selectedIndex < 0) $("sink").value = "";
   }
+  try { var lang = localStorage.getItem("interpreter-lang"); if (lang) $("lang").value = lang; if (!$("lang").value) $("lang").value = "pt-BR"; } catch (e) {}
+  // "pt" is the internal name for the other person's side, whatever language is chosen.
+  TARGETS.pt.code = $("lang").value;
+  $("lang").onchange = function(){
+    TARGETS.pt.code = this.value;
+    try { localStorage.setItem("interpreter-lang", this.value); } catch (e) {}
+  };
+
   function setFace(){
     var on = $("face").checked;
     status(on ? "ヘッドホンは外し、「通訳を始める」を押してください。" : "ヘッドホンをつけて、「通訳を始める」を押してください。");
@@ -217,7 +272,7 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
       responseModalities:["AUDIO"],
       translationConfig:{ targetLanguageCode:TARGETS[target].code, echoTargetLanguage:false }
     };
-    var voice = VOICES[target];
+    var voice = VOICES[$("voice-" + target).value];
     if (useVoice && voice) config.speechConfig = { voiceConfig:{ prebuiltVoiceConfig:{ voiceName:voice } } };
     ws.onopen = function(){
       ws.send(JSON.stringify({ setup:{ model:"models/gemini-4-live-translate", inputAudioTranscription:{}, outputAudioTranscription:{}, generationConfig:config } }));
@@ -272,9 +327,9 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
     if (!key) { $("key").focus(); return status("APIキーの欄が空です。キーを貼り付けてから、もう一度押してください。", true); }
     keep();
     var current = run = { key:key, meeting:$("meeting").checked, face:$("face").checked, wait:Number($("wait").value), held:[], lastVoice:0, nodes:[], ptUntil:0, sessions:[], counts:{sent:0, heard:0, text:0, audio:0}, said:"", line:"", retries:0, playingUntil:0, defaultVoice:false };
-    $("start").textContent = "通訳を止める"; $("start").className = "on"; $("mode").disabled = true; $("meeting").disabled = true; $("face").disabled = true; $("wait").disabled = true;
+    $("start").textContent = "通訳を止める"; $("start").className = "on"; $("mode").disabled = true; $("meeting").disabled = true; $("face").disabled = true; $("wait").disabled = true; $("lang").disabled = true; $("voice-pt").disabled = $("voice-ja").disabled = true;
     status("マイクの許可を待っています。画面の上に出る確認で「許可」を押してください。");
-    $("heard").textContent = "（なし）"; $("counts").textContent = "版6 ／ マイク準備中";
+    $("heard").textContent = "（なし）"; $("counts").textContent = "版9 ／ マイク準備中";
     try {
       // Create both audio contexts inside the click so that the browser lets them run.
       current.input = new AudioContext();
@@ -296,7 +351,7 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
       }
       current.stream = await navigator.mediaDevices.getUserMedia({ audio:{ channelCount:1, echoCancellation:true, noiseSuppression:true } });
     } catch (e) {
-      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。（版6 原因: " + (navigator.mediaDevices ? e.name + " " + e.message : "このブラウザはマイクに対応していません") + "）");
+      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。（版9 原因: " + (navigator.mediaDevices ? e.name + " " + e.message : "このブラウザはマイクに対応していません") + "）");
       return;
     }
     if (run !== current) { current.stream.getTracks().forEach(function(t){ t.stop(); }); return; }
@@ -347,7 +402,7 @@ input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right
   function stop(){
     var current = run;
     run = null;
-    $("start").textContent = "通訳を始める"; $("start").className = ""; $("mode").disabled = $("meeting").checked; $("meeting").disabled = false; $("face").disabled = false; $("wait").disabled = false;
+    $("start").textContent = "通訳を始める"; $("start").className = ""; $("mode").disabled = $("meeting").checked; $("meeting").disabled = false; $("face").disabled = false; $("wait").disabled = false; $("lang").disabled = false; $("voice-pt").disabled = $("voice-ja").disabled = false;
     if (!current) return;
     current.nodes.forEach(function(n){ n.onaudioprocess = null; });
     if (current.lock) current.lock.release();
