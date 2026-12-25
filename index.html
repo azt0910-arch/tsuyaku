@@ -53,7 +53,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
   <div id="diag">
     <label class="note">マイクの音量 <meter id="level" min="0" max="1" value="0" style="width:100%"></meter></label>
     <label class="note">会議の音量 <meter id="level2" min="0" max="1" value="0" style="width:100%"></meter></label>
-    <p class="note" id="counts">版4 ／ まだ始めていません</p>
+    <p class="note" id="counts">版5 ／ まだ始めていません</p>
     <p class="note">聞こえた言葉: <span id="heard">（なし）</span></p>
   </div>
   <p class="note">マイクの音声はGoogleに送られ、利用量に応じて料金がかかることがあります。両方向では2本分の通信になります。</p>
@@ -83,7 +83,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
   function report(current){
     var c = current.counts;
     var opened = current.sessions.filter(function(s){ return s.ready; }).length;
-    $("counts").textContent = "版4 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
+    $("counts").textContent = "版5 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
   }
 
   function status(text, isError){ $("status").textContent = text; $("status").className = isError ? "error" : ""; }
@@ -263,7 +263,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
     var current = run = { key:key, meeting:$("meeting").checked, face:$("face").checked, wait:Number($("wait").value), held:[], lastVoice:0, nodes:[], ptUntil:0, sessions:[], counts:{sent:0, heard:0, text:0, audio:0}, said:"", line:"", retries:0, playingUntil:0, defaultVoice:false };
     $("start").textContent = "通訳を止める"; $("start").className = "on"; $("mode").disabled = true; $("meeting").disabled = true; $("face").disabled = true; $("wait").disabled = true;
     status("マイクの許可を待っています。画面の上に出る確認で「許可」を押してください。");
-    $("heard").textContent = "（なし）"; $("counts").textContent = "版4 ／ マイク準備中";
+    $("heard").textContent = "（なし）"; $("counts").textContent = "版5 ／ マイク準備中";
     try {
       // Create both audio contexts inside the click so that the browser lets them run.
       current.input = new AudioContext();
@@ -285,7 +285,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
       }
       current.stream = await navigator.mediaDevices.getUserMedia({ audio:{ channelCount:1, echoCancellation:true, noiseSuppression:true } });
     } catch (e) {
-      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。");
+      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。（版5 原因: " + (navigator.mediaDevices ? e.name + " " + e.message : "このブラウザはマイクに対応していません") + "）");
       return;
     }
     if (run !== current) { current.stream.getTracks().forEach(function(t){ t.stop(); }); return; }
