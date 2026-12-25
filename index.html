@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日本語・ポルトガル語 同時通訳</title>
+<style>
+:root{--bg:#f4f6f8;--panel:#fff;--ink:#17222e;--sub:#5a6776;--line:#d5dce4;--accent:#0b6e8a;--live:#b3261e;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#10161d;--panel:#19222c;--ink:#e8eef4;--sub:#9aa8b8;--line:#2e3b49;--accent:#1f86a5;--live:#c2463d;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{min-height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"BIZ UDPGothic","Yu Gothic UI",Meiryo,sans-serif;line-height:1.6}
+main{height:100%;max-width:760px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+h1{font-size:1.1rem;margin:0}
+p{margin:0}
+input[type="password"]{width:100%}
+input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+#start{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;min-height:52px;cursor:pointer}
+#start.on{background:var(--live);border-color:var(--live)}
+.note,#status{font-size:.85rem;color:var(--sub)}
+#status.error{color:var(--live)}
+#log{flex:1;min-height:200px;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:4px 14px}
+.entry{padding:10px 0;border-bottom:1px solid var(--line)}
+.src{font-size:.85rem;color:var(--sub);overflow-wrap:anywhere}
+.out{font-size:1.3rem;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+  <h1>日本語・ポルトガル語 同時通訳</h1>
+  <label>Gemini APIキー
+    <input type="password" id="key" autocomplete="off" placeholder="ここに貼り付ける">
+  </label>
+  <label><input type="checkbox" id="remember"> このパソコンにキーを保存する（自分専用のパソコンだけ）</label>
+  <label><input type="checkbox" id="face"> 対面で使う（1台のマイクとスピーカーを2人で使う）</label>
+  <label id="waitrow" hidden>話し終わってから通訳の声を出すまで
+    <select id="wait"><option value="1500">1.5秒</option><option value="3000" selected>3秒</option></select>
+  </label>
+  <label>通訳の向き
+    <select id="mode">
+      <option value="both">両方向（話した言語に合わせる）</option>
+      <option value="pt">日本語 → ポルトガル語だけ</option>
+      <option value="ja">ポルトガル語 → 日本語だけ</option>
+    </select>
+  </label>
+  <label id="muterow"><input type="checkbox" id="mute"> 通訳の声が流れる間はマイクを止める（スピーカーを使うとき）</label>
+  <label id="meetingrow"><input type="checkbox" id="meeting"> オンライン会議の相手の声も通訳する</label>
+  <label id="sinkrow" hidden>ポルトガル語の声の出力先
+    <select id="sink"><option value="">いつものスピーカー／ヘッドホン</option></select>
+  </label>
+  <button type="button" id="start">通訳を始める</button>
+  <p id="status" role="status">ヘッドホンをつけて、「通訳を始める」を押してください。</p>
+  <div id="diag">
+    <label class="note">マイクの音量 <meter id="level" min="0" max="1" value="0" style="width:100%"></meter></label>
+    <label class="note">会議の音量 <meter id="level2" min="0" max="1" value="0" style="width:100%"></meter></label>
+    <p class="note" id="counts">版4 ／ まだ始めていません</p>
+    <p class="note">聞こえた言葉: <span id="heard">（なし）</span></p>
+  </div>
+  <p class="note">マイクの音声はGoogleに送られ、利用量に応じて料金がかかることがあります。両方向では2本分の通信になります。</p>
+  <div id="log" aria-live="polite"></div>
+</main>
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var URL_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=";
+  var TARGETS = { ja:{code:"ja"}, pt:{code:"pt-BR"} };
+  var run = null; // everything belonging to the current session
+  var KEY = "interpreter-api-key";
+  var VOICES = { ja:"Charon", pt:"Kore" }; // male for Japanese, female for Portuguese
+
+  try { $("key").value = localStorage.getItem(KEY) || ""; $("remember").checked = !!$("key").value; } catch (e) {}
+
+  function keep(){
+    try {
+      if ($("remember").checked) localStorage.setItem(KEY, $("key").value.trim());
+      else localStorage.removeItem(KEY);
+    } catch (e) {}
+  }
+  $("remember").onchange = keep;
+
+  window.onerror = function(message){ $("status").textContent = "画面のエラー: " + message; $("status").className = "error"; };
+
+  function report(current){
+    var c = current.counts;
+    var opened = current.sessions.filter(function(s){ return s.ready; }).length;
+    $("counts").textContent = "版4 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
+  }
+
+  function status(text, isError){ $("status").textContent = text; $("status").className = isError ? "error" : ""; }
+
+  function toBase64(samples){
+    var view = new DataView(new ArrayBuffer(samples.length * 2));
+    for (var i = 0; i < samples.length; i++) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(i * 2, s * 32767, true);
+    }
+    return btoa(String.fromCharCode.apply(null, new Uint8Array(view.buffer)));
+  }
+
+  async function listOutputs(){
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    var devices = await navigator.mediaDevices.enumerateDevices();
+    var chosen = $("sink").value;
+    while ($("sink").options.length > 1) $("sink").remove(1);
+    devices.forEach(function(d){
+      if (d.kind === "audiooutput" && d.label && d.deviceId !== "default") $("sink").add(new Option(d.label, d.deviceId));
+    });
+    $("sink").value = chosen;
+    if ($("sink").selectedIndex < 0) $("sink").value = "";
+  }
+  function setFace(){
+    var on = $("face").checked;
+    status(on ? "ヘッドホンは外し、「通訳を始める」を押してください。" : "ヘッドホンをつけて、「通訳を始める」を押してください。");
+    $("waitrow").hidden = !on;
+    $("meetingrow").hidden = $("muterow").hidden = on;
+    if (on && $("meeting").checked) { $("meeting").checked = false; $("sinkrow").hidden = true; $("mode").disabled = false; }
+  }
+  $("face").onchange = setFace;
+  $("face").checked = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  setFace();
+
+  $("meeting").onchange = function(){
+    $("sinkrow").hidden = !this.checked;
+    $("mode").disabled = this.checked;
+    listOutputs();
+  };
+
+  // One speaker and one microphone: keep the translated voice until the person has stopped talking.
+  function resample(samples, rate){
+    var ratio = rate / 16000, out = new Float32Array(Math.floor(samples.length / ratio));
+    for (var i = 0; i < out.length; i++) {
+      var from = Math.floor(i * ratio), to = Math.max(from + 1, Math.floor((i + 1) * ratio)), sum = 0;
+      for (var j = from; j < to; j++) sum += samples[j];
+      out[i] = sum / (to - from);
+    }
+    return out;
+  }
+
+  function play(session, base64){
+    var current = session.run;
+    if (!current.face) return sound(session, base64);
+    var raw = atob(base64), loud = false;
+    for (var i = 1; i < raw.length && !loud; i += 2) {
+      var high = raw.charCodeAt(i);
+      loud = high > 1 && high < 254;
+    }
+    if (loud) { current.held.push({ session:session, data:base64 }); release(current); }
+  }
+
+  function release(current){
+    if (!current.held.length || Date.now() - current.lastVoice < current.wait) return;
+    current.held.splice(0).forEach(function(item){ sound(item.session, item.data); });
+  }
+
+  function sound(session, base64){
+    var bytes = Uint8Array.from(atob(base64), function(c){ return c.charCodeAt(0); });
+    var view = new DataView(bytes.buffer);
+    var count = bytes.length >> 1;
+    if (!count) return;
+    var out = session.target === "pt" ? session.run.outPt : session.run.out;
+    var buffer = out.createBuffer(1, count, 24000);
+    var data = buffer.getChannelData(0);
+    for (var i = 0; i < count; i++) data[i] = view.getInt16(i * 2, true) / 32768;
+    var source = out.createBufferSource();
+    source.buffer = buffer;
+    source.connect(out.destination);
+    var at = Math.max(out.currentTime, session.playAt);
+    source.start(at);
+    session.playAt = at + buffer.duration;
+    var left = (session.playAt - out.currentTime) * 1000;
+    session.run.playingUntil = Math.max(session.run.playingUntil, Date.now() + left);
+    if (session.target === "pt") session.run.ptUntil = Math.max(session.run.ptUntil, Date.now() + left);
+  }
+
+  function addText(session, kind, text){
+    var now = Date.now();
+    var entry = session.entry;
+    if (entry && now - session.lastOutput > 3000) entry = session.entry = null;
+    if (kind === "src") {
+      if (entry) entry.src.textContent += text;
+      else session.heard = (session.heard + text).slice(-200);
+      return;
+    }
+    var log = $("log");
+    var atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    if (!entry) {
+      var box = document.createElement("div"); box.className = "entry";
+      entry = session.entry = { src:document.createElement("p"), out:document.createElement("p") };
+      entry.src.className = "src"; entry.out.className = "out"; entry.out.lang = TARGETS[session.target].code;
+      entry.src.textContent = session.heard; session.heard = "";
+      if (session.run.meeting) { var who = document.createElement("p"); who.className = "src"; who.textContent = session.feed === "mic" ? "自分" : "相手"; box.appendChild(who); }
+      box.appendChild(entry.src); box.appendChild(entry.out); log.appendChild(box);
+    }
+    session.lastOutput = now;
+    entry.out.textContent += text;
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  function fail(message){ stop(); status(message, true); }
+
+  function connect(current, target, useVoice, feed){
+    var session = { run:current, feed:feed, target:target, ready:false, heard:"", entry:null, lastOutput:0, playAt:0, ws:null };
+    var ws = session.ws = new WebSocket(URL_BASE + encodeURIComponent(current.key));
+    ws.binaryType = "arraybuffer";
+    var config = {
+      responseModalities:["AUDIO"],
+      translationConfig:{ targetLanguageCode:TARGETS[target].code, echoTargetLanguage:false }
+    };
+    var voice = VOICES[target];
+    if (useVoice && voice) config.speechConfig = { voiceConfig:{ prebuiltVoiceConfig:{ voiceName:voice } } };
+    ws.onopen = function(){
+      ws.send(JSON.stringify({ setup:{ model:"models/gemini-4-live-translate", inputAudioTranscription:{}, outputAudioTranscription:{}, generationConfig:config } }));
+    };
+    ws.onmessage = function(event){
+      if (run !== current) return;
+      var message = JSON.parse(typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data));
+      if (message.setupComplete) {
+        session.ready = true;
+        if (current.sessions.every(function(s){ return s.ready; })) status("通訳中です。話してください。" + (current.defaultVoice ? "（声の指定が使えないため、話し手に似た声になります）" : ""));
+      }
+      // The server announces the end of a connection; open a fresh one in its place.
+      if (message.goAway) { replace(current, session, useVoice); return; }
+      var content = message.serverContent;
+      if (!content) { report(current); return; }
+      if (content.inputTranscription && content.inputTranscription.text) {
+        current.counts.heard++;
+        current.said = (current.said + content.inputTranscription.text).slice(-80);
+        // Show only the first connection: it always listens to the microphone, and in two-way mode both hear the same audio.
+        if (session === current.sessions[0]) { current.line = (current.line + content.inputTranscription.text).slice(-80); $("heard").textContent = current.line; }
+      }
+      if (content.outputTranscription && content.outputTranscription.text) current.counts.text++;
+      current.counts.audio += ((content.modelTurn && content.modelTurn.parts) || []).filter(function(p){ return p.inlineData; }).length;
+      report(current);
+      if (content.inputTranscription && content.inputTranscription.text) addText(session, "src", content.inputTranscription.text);
+      if (content.outputTranscription && content.outputTranscription.text) addText(session, "out", content.outputTranscription.text);
+      ((content.modelTurn && content.modelTurn.parts) || []).forEach(function(part){
+        if (part.inlineData) play(session, part.inlineData.data);
+      });
+    };
+    ws.onclose = function(event){
+      if (run !== current || current.sessions.indexOf(session) < 0) return;
+      // 1007 means the setup was rejected; a voice name is the optional part, so try once without it.
+      if (!session.ready && event.code === 1007 && config.speechConfig) { current.defaultVoice = true; replace(current, session, false); return; }
+      if (session.ready && event.code !== 1011 && current.retries++ < 5) { replace(current, session, useVoice); return; }
+      fail("接続が切れました。APIキー、利用枠、ネットワークを確認してください。（" + event.code + " " + event.reason + "）");
+    };
+    return session;
+  }
+
+  function replace(current, old, useVoice){
+    var i = current.sessions.indexOf(old);
+    if (i < 0) return;
+    var next = connect(current, old.target, useVoice, old.feed);
+    next.playAt = old.playAt;
+    current.sessions[i] = next;
+    old.ws.close();
+  }
+
+  async function start(){
+    var key = $("key").value.trim();
+    if (!key) { $("key").focus(); return status("APIキーの欄が空です。キーを貼り付けてから、もう一度押してください。", true); }
+    keep();
+    var current = run = { key:key, meeting:$("meeting").checked, face:$("face").checked, wait:Number($("wait").value), held:[], lastVoice:0, nodes:[], ptUntil:0, sessions:[], counts:{sent:0, heard:0, text:0, audio:0}, said:"", line:"", retries:0, playingUntil:0, defaultVoice:false };
+    $("start").textContent = "通訳を止める"; $("start").className = "on"; $("mode").disabled = true; $("meeting").disabled = true; $("face").disabled = true; $("wait").disabled = true;
+    status("マイクの許可を待っています。画面の上に出る確認で「許可」を押してください。");
+    $("heard").textContent = "（なし）"; $("counts").textContent = "版4 ／ マイク準備中";
+    try {
+      // Create both audio contexts inside the click so that the browser lets them run.
+      current.input = new AudioContext();
+      current.out = new AudioContext();
+      current.outPt = current.out;
+      // Screen sharing must be requested first, while the click still counts.
+      if (current.meeting) {
+        status("会議の画面を選び、「音声も共有する」を入れて「共有」を押してください。");
+        current.share = await navigator.mediaDevices.getDisplayMedia({ video:true, audio:{ echoCancellation:false, noiseSuppression:false }, systemAudio:"include" });
+        if (run !== current) { current.share.getTracks().forEach(function(t){ t.stop(); }); return; }
+        if (!current.share.getAudioTracks().length) { current.share.getTracks().forEach(function(t){ t.stop(); }); return fail("会議の音声が共有されていません。もう一度押して、「音声も共有する」を入れてください。"); }
+        current.whole = current.share.getVideoTracks()[0].getSettings().displaySurface === "monitor";
+        current.share.getTracks().forEach(function(t){ t.onended = function(){ if (run === current) fail("画面の共有が終わったので、通訳を止めました。"); }; });
+        if ($("sink").value) {
+          current.outPt = new AudioContext();
+          try { await current.outPt.setSinkId($("sink").value); }
+          catch (e) { if (run === current) fail("選んだ出力先を使えません。別の出力先を選んでください。"); return; }
+        }
+      }
+      current.stream = await navigator.mediaDevices.getUserMedia({ audio:{ channelCount:1, echoCancellation:true, noiseSuppression:true } });
+    } catch (e) {
+      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。");
+      return;
+    }
+    if (run !== current) { current.stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+    status("Googleに接続しています。");
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function(lock){ if (run === current) current.lock = lock; else lock.release(); }, function(){});
+    current.input.resume(); current.out.resume(); current.outPt.resume();
+    listOutputs();
+    setTimeout(function(){
+      if (run === current && !current.sessions.every(function(s){ return s.ready; })) status("Googleから返事がありません。ネットワーク（社内の制限など）を確認してください。", true);
+    }, 10000);
+    var mode = $("mode").value;
+    if (current.meeting) {
+      // My Japanese goes to Portuguese; the other side of the meeting comes back as Japanese.
+      current.sessions = [connect(current, "pt", true, "mic"), connect(current, "ja", true, "meeting")];
+    } else {
+      current.sessions = (mode === "both" ? ["ja","pt"] : [mode]).map(function(t){ return connect(current, t, true, "mic"); });
+    }
+    listen(current, current.stream, "mic", "level");
+    if (current.meeting) listen(current, current.share, "meeting", "level2");
+  }
+
+  function listen(current, stream, feed, meter){
+    var source = current.input.createMediaStreamSource(stream);
+    var node = current.input.createScriptProcessor(4096, 1, 1);
+    current.nodes.push(node);
+    node.onaudioprocess = function(event){
+      var samples = event.inputBuffer.getChannelData(0);
+      var peak = 0;
+      for (var i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+      $(meter).value = Math.min(1, peak * 3);
+      // Send silence rather than nothing while muted, so the connection stays open.
+      var muted = feed === "mic" && ($("mute").checked || current.face) && Date.now() < current.playingUntil + 300;
+      if (muted) samples = new Float32Array(samples.length);
+      if (feed === "mic" && !muted && peak > 0.05) current.lastVoice = Date.now();
+      release(current);
+      // Sharing the whole screen also captures the Portuguese voice made here; do not translate it back.
+      if (feed === "meeting" && current.whole && Date.now() < current.ptUntil + 300) samples = new Float32Array(samples.length);
+      var chunk = JSON.stringify({ realtimeInput:{ audio:{ data:toBase64(resample(samples, current.input.sampleRate)), mimeType:"audio/pcm;rate=16000" } } });
+      var delivered = false;
+      current.sessions.forEach(function(s){ if (s.feed === feed && s.ready && s.ws.readyState === 1) { s.ws.send(chunk); delivered = true; } });
+      if (delivered) current.counts.sent++;
+      report(current);
+    };
+    source.connect(node);
+    node.connect(current.input.destination); // the node only runs when connected; it outputs silence
+  }
+
+  function stop(){
+    var current = run;
+    run = null;
+    $("start").textContent = "通訳を始める"; $("start").className = ""; $("mode").disabled = $("meeting").checked; $("meeting").disabled = false; $("face").disabled = false; $("wait").disabled = false;
+    if (!current) return;
+    current.nodes.forEach(function(n){ n.onaudioprocess = null; });
+    if (current.lock) current.lock.release();
+    if (current.share) current.share.getTracks().forEach(function(t){ t.stop(); });
+    if (current.outPt && current.outPt !== current.out) current.outPt.close();
+    current.sessions.forEach(function(s){ s.ws.close(); });
+    if (current.stream) current.stream.getTracks().forEach(function(t){ t.stop(); });
+    if (current.input) current.input.close();
+    if (current.out) current.out.close();
+  }
+
+  $("start").onclick = function(){
+    if (run) { stop(); status("通訳を止めました。"); }
+    else start();
+  };
+})();
+</script>
+</body>
+</html>
