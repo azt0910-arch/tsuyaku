@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>日本語・ポルトガル語 同時通訳</title>
+<meta name="apple-mobile-web-app-title" content="通訳">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
 <style>
 :root{--bg:#f4f6f8;--panel:#fff;--ink:#17222e;--sub:#5a6776;--line:#d5dce4;--accent:#0b6e8a;--live:#b3261e;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#10161d;--panel:#19222c;--ink:#e8eef4;--sub:#9aa8b8;--line:#2e3b49;--accent:#1f86a5;--live:#c2463d;color-scheme:dark}}
@@ -20,6 +23,9 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
 .note,#status{font-size:.85rem;color:var(--sub)}
 #status.error{color:var(--live)}
 #log{flex:1;min-height:200px;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:4px 14px}
+label{display:block;min-height:32px}
+[hidden]{display:none !important}
+input[type="checkbox"]{width:20px;height:20px;vertical-align:middle;margin-right:6px}
 .entry{padding:10px 0;border-bottom:1px solid var(--line)}
 .src{font-size:.85rem;color:var(--sub);overflow-wrap:anywhere}
 .out{font-size:1.3rem;overflow-wrap:anywhere}
@@ -31,7 +37,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
   <label>Gemini APIキー
     <input type="password" id="key" autocomplete="off" placeholder="ここに貼り付ける">
   </label>
-  <label><input type="checkbox" id="remember"> このパソコンにキーを保存する（自分専用のパソコンだけ）</label>
+  <label><input type="checkbox" id="remember"> この端末にキーを保存する（自分専用の端末だけ）</label>
   <label><input type="checkbox" id="face"> 対面で使う（1台のマイクとスピーカーを2人で使う）</label>
   <label id="waitrow" hidden>話し終わってから通訳の声を出すまで
     <select id="wait"><option value="1500">1.5秒</option><option value="3000" selected>3秒</option></select>
@@ -53,7 +59,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
   <div id="diag">
     <label class="note">マイクの音量 <meter id="level" min="0" max="1" value="0" style="width:100%"></meter></label>
     <label class="note">会議の音量 <meter id="level2" min="0" max="1" value="0" style="width:100%"></meter></label>
-    <p class="note" id="counts">版5 ／ まだ始めていません</p>
+    <p class="note" id="counts">版6 ／ まだ始めていません</p>
     <p class="note">聞こえた言葉: <span id="heard">（なし）</span></p>
   </div>
   <p class="note">マイクの音声はGoogleに送られ、利用量に応じて料金がかかることがあります。両方向では2本分の通信になります。</p>
@@ -83,7 +89,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
   function report(current){
     var c = current.counts;
     var opened = current.sessions.filter(function(s){ return s.ready; }).length;
-    $("counts").textContent = "版5 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
+    $("counts").textContent = "版6 ／ 接続 " + opened + "/" + current.sessions.length + " ／ 送信 " + c.sent + " ／ 聞き取り " + c.heard + " ／ 訳文 " + c.text + " ／ 音声 " + c.audio;
   }
 
   function status(text, isError){ $("status").textContent = text; $("status").className = isError ? "error" : ""; }
@@ -116,8 +122,13 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
     if (on && $("meeting").checked) { $("meeting").checked = false; $("sinkrow").hidden = true; $("mode").disabled = false; }
   }
   $("face").onchange = setFace;
-  $("face").checked = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  var phone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  $("face").checked = phone;
   setFace();
+  // Phones cannot share a meeting's audio, so leave those choices out there.
+  function hidePcOnly(){ if (phone) $("meetingrow").hidden = $("level2").parentNode.hidden = true; }
+  $("face").addEventListener("change", hidePcOnly);
+  hidePcOnly();
 
   $("meeting").onchange = function(){
     $("sinkrow").hidden = !this.checked;
@@ -263,7 +274,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
     var current = run = { key:key, meeting:$("meeting").checked, face:$("face").checked, wait:Number($("wait").value), held:[], lastVoice:0, nodes:[], ptUntil:0, sessions:[], counts:{sent:0, heard:0, text:0, audio:0}, said:"", line:"", retries:0, playingUntil:0, defaultVoice:false };
     $("start").textContent = "通訳を止める"; $("start").className = "on"; $("mode").disabled = true; $("meeting").disabled = true; $("face").disabled = true; $("wait").disabled = true;
     status("マイクの許可を待っています。画面の上に出る確認で「許可」を押してください。");
-    $("heard").textContent = "（なし）"; $("counts").textContent = "版5 ／ マイク準備中";
+    $("heard").textContent = "（なし）"; $("counts").textContent = "版6 ／ マイク準備中";
     try {
       // Create both audio contexts inside the click so that the browser lets them run.
       current.input = new AudioContext();
@@ -285,7 +296,7 @@ input[type="password"],select,button{font:inherit;padding:8px 12px;border-radius
       }
       current.stream = await navigator.mediaDevices.getUserMedia({ audio:{ channelCount:1, echoCancellation:true, noiseSuppression:true } });
     } catch (e) {
-      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。（版5 原因: " + (navigator.mediaDevices ? e.name + " " + e.message : "このブラウザはマイクに対応していません") + "）");
+      if (run === current) fail(current.meeting && !current.share ? "画面の共有が取り消されたか、使えませんでした。" : "マイクを使えません。マイクの接続と、ブラウザの許可を確認してください。（版6 原因: " + (navigator.mediaDevices ? e.name + " " + e.message : "このブラウザはマイクに対応していません") + "）");
       return;
     }
     if (run !== current) { current.stream.getTracks().forEach(function(t){ t.stop(); }); return; }
